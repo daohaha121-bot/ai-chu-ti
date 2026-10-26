@@ -214,6 +214,76 @@ router.put('/:id', async (req, res) => {
   }
 });
 
+// 一键复制试卷（克隆试卷配置与所有题目，生成独立二维码，参考数据归零）
+router.post('/:id/duplicate', async (req, res) => {
+  try {
+    const originExam = await prisma.exam.findUnique({
+      where: { id: req.params.id },
+      include: {
+        questions: {
+          orderBy: { orderIndex: 'asc' }
+        }
+      }
+    });
+
+    if (!originExam) {
+      return res.status(404).json({ success: false, message: '要复制的试卷不存在' });
+    }
+
+    const newTitle = `${originExam.title} (副本)`;
+
+    // 数据库事务复制试卷和题目
+    const duplicatedExam = await prisma.$transaction(async (tx) => {
+      const created = await tx.exam.create({
+        data: {
+          userId: originExam.userId,
+          title: newTitle,
+          description: originExam.description,
+          durationMinutes: originExam.durationMinutes,
+          passScore: originExam.passScore,
+          totalScore: originExam.totalScore,
+          requiredFields: originExam.requiredFields,
+          examRules: originExam.examRules,
+          status: 'active',
+          questions: {
+            create: (originExam.questions || []).map((q, idx) => ({
+              type: q.type,
+              stem: q.stem,
+              options: q.options,
+              answer: q.answer,
+              score: q.score,
+              analysis: q.analysis,
+              orderIndex: idx
+            }))
+          }
+        },
+        include: {
+          questions: true
+        }
+      });
+
+      // 自动为新试卷创建独立的动态活码
+      const codeKey = 'qr_' + crypto.randomBytes(6).toString('hex');
+      const qrCode = await tx.qRCode.create({
+        data: {
+          userId: created.userId,
+          codeKey,
+          title: created.title + ' 专属答题码',
+          examId: created.id,
+          isActive: true
+        }
+      });
+
+      return { ...created, qrCodes: [qrCode] };
+    });
+
+    res.json({ success: true, message: '试卷复制成功！', data: duplicatedExam });
+  } catch (error) {
+    console.error('复制试卷失败:', error);
+    res.status(500).json({ success: false, message: '复制试卷失败: ' + error.message });
+  }
+});
+
 // 删除试卷
 router.delete('/:id', async (req, res) => {
   try {

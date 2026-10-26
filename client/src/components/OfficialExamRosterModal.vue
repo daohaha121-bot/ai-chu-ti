@@ -88,57 +88,77 @@
             </div>
           </div>
 
-          <!-- 考生全量花名册 -->
-          <div style="border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden;">
+          <!-- 考生成绩提交明细列表 (样式严格对齐后台明细与截图标准) -->
+          <div style="background: #ffffff; border-radius: 8px; overflow: hidden; border: 1px solid #f1f5f9;">
+            <div style="padding: 16px 20px 12px 20px; font-size: 16px; font-weight: 700; color: #0f172a; border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; justify-content: space-between;">
+              <span>考生成绩提交明细列表</span>
+              <span style="font-size: 12px; font-weight: normal; color: #94a3b8;">共 {{ submissions.length }} 条记录</span>
+            </div>
+            
             <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
               <thead>
-                <tr style="background: #0f172a; color: white; font-size: 12px;">
-                  <th style="width: 6%; padding: 10px 8px; font-weight: 600; text-align: center;">序号</th>
-                  <th style="width: 14%; padding: 10px 12px; font-weight: 600; text-align: left;">考生姓名</th>
-                  <th style="width: 15%; padding: 10px 12px; font-weight: 600; text-align: left;">学号/工号</th>
-                  <th style="width: 15%; padding: 10px 12px; font-weight: 600; text-align: left;">部门/班级</th>
-                  <th style="width: 10%; padding: 10px 8px; font-weight: 600; text-align: center;">考核得分</th>
-                  <th style="width: 10%; padding: 10px 8px; font-weight: 600; text-align: center;">评定结果</th>
-                  <th style="width: 12%; padding: 10px 8px; font-weight: 600; text-align: center;">考场纪律</th>
-                  <th style="width: 18%; padding: 10px 12px; font-weight: 600; text-align: right;">交卷时间</th>
+                <tr style="background: #ffffff; border-bottom: 1px solid #f1f5f9;">
+                  <th style="width: 34%; padding: 14px 20px; font-size: 13px; font-weight: 500; color: #64748b; text-align: left;">考生身份</th>
+                  <th style="width: 28%; padding: 14px 16px; font-size: 13px; font-weight: 500; color: #64748b; text-align: left;">部门/班级</th>
+                  <th style="width: 18%; padding: 14px 16px; font-size: 13px; font-weight: 500; color: #64748b; text-align: center;">得分</th>
+                  <th style="width: 20%; padding: 14px 20px; font-size: 13px; font-weight: 500; color: #64748b; text-align: center;">切屏作弊监控</th>
                 </tr>
               </thead>
               <tbody>
                 <tr
                   v-for="(sub, idx) in submissions"
                   :key="sub.id || idx"
-                  :style="{ background: idx % 2 === 1 ? '#f8fafc' : '#ffffff' }"
+                  :style="{ background: idx % 2 === 1 ? '#fafafa' : '#ffffff', borderBottom: '1px solid #f1f5f9' }"
                 >
-                  <td style="padding: 10px 8px; text-align: center; font-family: monospace; color: #94a3b8; font-size: 12px; border-bottom: 1px solid #e2e8f0;">{{ idx + 1 }}</td>
-                  <td style="padding: 10px 12px; font-weight: 700; color: #0f172a; font-size: 12px; border-bottom: 1px solid #e2e8f0;">{{ sub.userInfo?.name || '匿名' }}</td>
-                  <td style="padding: 10px 12px; font-family: monospace; color: #475569; font-size: 12px; border-bottom: 1px solid #e2e8f0;">{{ sub.userInfo?.student_id || '-' }}</td>
-                  <td style="padding: 10px 12px; color: #475569; font-size: 12px; border-bottom: 1px solid #e2e8f0;">{{ sub.userInfo?.department || '-' }}</td>
-                  <td :style="{ padding: '10px 8px', textAlign: 'center', fontWeight: 700, fontSize: '14px', fontFamily: 'monospace', color: sub.isPassed ? '#059669' : '#e11d48', borderBottom: '1px solid #e2e8f0' }">
-                    {{ sub.score }}分
+                  <!-- 考生身份 -->
+                  <td style="padding: 16px 20px; text-align: left; vertical-align: middle;">
+                    <div style="font-weight: 700; font-size: 15px; color: #0f172a; line-height: 1.3;">
+                      {{ sub.userInfo?.name || '匿名' }}
+                    </div>
+                    <div style="font-size: 12px; color: #94a3b8; margin-top: 4px; font-family: monospace;">
+                      学号/工号: {{ sub.userInfo?.student_id || '-' }}
+                    </div>
                   </td>
-                  <td style="padding: 10px 8px; text-align: center; font-size: 10px; border-bottom: 1px solid #e2e8f0;">
-                    <span
-                      v-if="sub.isPassed"
-                      style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-weight: 700; background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7;"
-                    >合格</span>
-                    <span
-                      v-else
-                      style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-weight: 700; background: #ffe4e6; color: #9f1239; border: 1px solid #fda4af;"
-                    >未达标</span>
+
+                  <!-- 部门/班级 -->
+                  <td style="padding: 16px 16px; text-align: left; vertical-align: middle;">
+                    <span style="font-size: 13px; color: #475569;">
+                      {{ sub.userInfo?.department || '-' }}
+                    </span>
                   </td>
-                  <td style="padding: 10px 8px; text-align: center; font-size: 10px; border-bottom: 1px solid #e2e8f0;">
-                    <span v-if="sub.switchCount > 0" style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-weight: 700; color: #b45309; background: #fef3c7; border: 1px solid #fcd34d;">
+
+                  <!-- 得分 -->
+                  <td style="padding: 16px 16px; text-align: center; vertical-align: middle;">
+                    <span
+                      :style="{
+                        fontWeight: 700,
+                        fontSize: '18px',
+                        color: sub.isPassed ? '#16a34a' : '#ef4444'
+                      }"
+                    >
+                      {{ sub.score }} <span style="font-size: 14px; font-weight: 600;">分</span>
+                    </span>
+                  </td>
+
+                  <!-- 切屏作弊监控 -->
+                  <td style="padding: 16px 20px; text-align: center; vertical-align: middle;">
+                    <span
+                      v-if="sub.switchCount > 0"
+                      style="display: inline-block; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; color: #b45309; background: #fef3c7; border: 1px solid #fde68a;"
+                    >
                       切屏 {{ sub.switchCount }} 次
                     </span>
-                    <span v-else style="color: #94a3b8; font-size: 10px;">正常 (0次)</span>
-                  </td>
-                  <td style="padding: 10px 12px; text-align: right; font-family: monospace; font-size: 11px; color: #64748b; white-space: nowrap; border-bottom: 1px solid #e2e8f0;">
-                    {{ formatDate(sub.submittedAt) }}
+                    <span
+                      v-else
+                      style="display: inline-block; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 500; color: #64748b; background: #f1f5f9; border: 1px solid #e2e8f0;"
+                    >
+                      切屏 0 次
+                    </span>
                   </td>
                 </tr>
 
                 <tr v-if="submissions.length === 0">
-                  <td colspan="8" style="padding: 40px; text-align: center; color: #94a3b8; font-size: 14px;">
+                  <td colspan="4" style="padding: 40px; text-align: center; color: #94a3b8; font-size: 13px;">
                     暂无考生成绩记录
                   </td>
                 </tr>

@@ -53,12 +53,16 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="400" align="right">
+        <el-table-column label="操作" width="480" align="right">
           <template #default="{ row }">
-            <div class="flex justify-end gap-1.5">
+            <div class="flex justify-end gap-1.5 flex-wrap">
               <el-button size="small" type="warning" plain @click="openExamPoster(row)">
                 <el-icon class="mr-0.5"><Picture /></el-icon>
                 二维码 / 海报
+              </el-button>
+              <el-button size="small" type="info" plain @click="duplicateExam(row)">
+                <el-icon class="mr-0.5"><DocumentCopy /></el-icon>
+                复制试卷
               </el-button>
               <el-button size="small" type="info" plain @click="openExamAnswers(row)">
                 <el-icon class="mr-0.5"><CopyDocument /></el-icon>
@@ -130,6 +134,35 @@ const openExamAnswers = async (row) => {
     }
   } catch (err) {
     ElMessage.error('获取试卷题目失败');
+  }
+};
+
+const duplicateExam = async (row) => {
+  try {
+    await ElMessageBox.confirm(
+      `确定要一键复制试卷【${row.title}】吗？将克隆全部题目与配置，生成全新专属试卷。`,
+      '复制试卷确认',
+      {
+        confirmButtonText: '立即复制',
+        cancelButtonText: '取消',
+        type: 'info'
+      }
+    );
+
+    loading.value = true;
+    const res = await api.post(`/exams/${row.id}/duplicate`);
+    if (res.data?.success) {
+      ElMessage.success('试卷复制成功！已生成新试卷与专属二维码。');
+      await fetchExams();
+    } else {
+      ElMessage.error(res.data?.message || '复制试卷失败');
+    }
+  } catch (err) {
+    if (err !== 'cancel') {
+      ElMessage.error(err.response?.data?.message || err.message || '复制试卷失败');
+    }
+  } finally {
+    loading.value = false;
   }
 };
 
