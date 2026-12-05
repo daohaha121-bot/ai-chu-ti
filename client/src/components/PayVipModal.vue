@@ -2,7 +2,8 @@
   <el-dialog
     v-model="visible"
     title="💎 升级 VIP 会员 / 额度充值"
-    width="520px"
+    width="94%"
+    style="max-width: 520px"
     center
     :close-on-click-modal="false"
     class="rounded-2xl"
@@ -26,7 +27,7 @@
             :key="plan.type"
             class="p-4 rounded-xl border-2 cursor-pointer transition relative flex flex-col justify-between"
             :class="selectedPlan === plan.type ? 'border-blue-600 bg-blue-50/40 shadow-md' : 'border-gray-200 hover:border-gray-300'"
-            @click="selectedPlan = plan.type"
+            @click="selectPlan(plan.type)"
           >
             <div v-if="plan.recommend" class="absolute -top-2.5 right-2 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow">
               最受欢迎
@@ -91,11 +92,30 @@ const currentPrice = computed(() => {
 
 const open = async () => {
   visible.value = true;
+  await fetchPlans();
   await createOrder();
 };
 
 const close = () => {
   visible.value = false;
+};
+
+const selectPlan = async (planType) => {
+  if (selectedPlan.value === planType) return;
+  selectedPlan.value = planType;
+  currentOrder.value = null;
+  if (visible.value) {
+    await createOrder();
+  }
+};
+
+const fetchPlans = async () => {
+  try {
+    const res = await api.get('/orders/plans');
+    if (res.data.success && res.data.data.length > 0) {
+      plans.value = res.data.data;
+    }
+  } catch (e) {}
 };
 
 const createOrder = async () => {
@@ -134,12 +154,7 @@ const handleMockPay = async () => {
 };
 
 onMounted(async () => {
-  try {
-    const res = await api.get('/orders/plans');
-    if (res.data.success && res.data.data.length > 0) {
-      plans.value = res.data.data;
-    }
-  } catch (e) {}
+  await fetchPlans();
 
   window.addEventListener('open-vip-modal', () => {
     open();

@@ -140,6 +140,11 @@
             <el-switch v-model="examRules.preventCheating" />
           </div>
 
+          <div v-if="examRules.preventCheating" class="flex items-center justify-between bg-gray-50 p-3 rounded-lg">
+            <span class="text-sm text-gray-700">切屏容忍次数上限</span>
+            <el-input-number v-model="examRules.maxSwitchCount" :min="1" :max="10" size="small" />
+          </div>
+
           <div class="flex items-center justify-between bg-gray-50 p-3 rounded-lg">
             <span class="text-sm text-gray-700">交卷后即时显示成绩与标准答案解析</span>
             <el-switch v-model="examRules.showAnswers" />
@@ -147,15 +152,25 @@
         </div>
 
         <div class="space-y-3">
-          <h4 class="font-bold text-sm text-gray-700">⏱️ 无操作超时自动交卷机制</h4>
+          <h4 class="font-bold text-sm text-gray-700">⏱️ 无操作超时与限答设置</h4>
           <div class="flex items-center justify-between bg-gray-50 p-3 rounded-lg">
-            <span class="text-sm text-gray-700">单人限制答题次数</span>
-            <el-input-number v-model="examRules.maxSubmissions" :min="1" :max="10" size="small" />
+            <span class="text-sm text-gray-700">单人限制答题次数 (0 表示不限)</span>
+            <el-input-number v-model="examRules.maxSubmissions" :min="0" :max="10" size="small" />
           </div>
 
           <div class="flex items-center justify-between bg-gray-50 p-3 rounded-lg">
             <span class="text-sm text-gray-700">无操作弹窗提醒与超时秒数</span>
             <el-input-number v-model="examRules.idleTimeoutSeconds" :min="10" :max="600" size="small" />
+          </div>
+
+          <div class="bg-gray-50 p-3 rounded-lg space-y-1.5">
+            <div class="text-xs font-semibold text-gray-700">考生入场必填字段</div>
+            <el-checkbox-group v-model="requiredFields" size="small">
+              <el-checkbox label="name">姓名</el-checkbox>
+              <el-checkbox label="student_id">学号/工号</el-checkbox>
+              <el-checkbox label="department">部门/班级</el-checkbox>
+              <el-checkbox label="phone">手机号</el-checkbox>
+            </el-checkbox-group>
           </div>
         </div>
       </div>
@@ -249,7 +264,6 @@ import QrcodeVue from 'qrcode.vue';
 import ExamPosterModal from '../../components/ExamPosterModal.vue';
 import CopyAnswersModal from '../../components/CopyAnswersModal.vue';
 import api from '../../utils/api';
-import axios from 'axios';
 import { downloadQrCodeFromContainer, getExamScanUrl } from '../../utils/downloadHelper';
 
 const route = useRoute();
@@ -322,9 +336,11 @@ const examRules = reactive({
   maxSubmissions: 1,
   showAnswers: true,
   preventCheating: true,
+  maxSwitchCount: 3,
   idleTimeoutSeconds: 60
 });
 
+const requiredFields = ref(['name']);
 const questions = ref([]);
 
 const computedTotalScore = computed(() => {
@@ -334,7 +350,7 @@ const computedTotalScore = computed(() => {
 const fetchExamDetails = async () => {
   loading.value = true;
   try {
-    const res = await axios.get(`/api/exams/${route.params.id}`);
+    const res = await api.get(`/exams/${route.params.id}`);
     if (res.data.success) {
       const data = res.data.data;
       exam.id = data.id;
@@ -344,8 +360,15 @@ const fetchExamDetails = async () => {
       exam.passScore = data.passScore || 60;
       exam.totalScore = data.totalScore || 100;
 
+      try {
+        const fields = JSON.parse(data.requiredFields || '["name"]');
+        requiredFields.value = Array.isArray(fields) ? fields : ['name'];
+      } catch (e) {
+        requiredFields.value = ['name'];
+      }
+
       const rules = JSON.parse(data.examRules || '{}');
-      Object.assign(examRules, rules);
+      Object.assign(examRules, { maxSwitchCount: 3 }, rules);
 
       questions.value = (data.questions || []).map(q => ({
         ...q,
@@ -365,7 +388,7 @@ const fetchExamDetails = async () => {
       }
     }
   } catch (err) {
-    ElMessage.error('获取试卷数据失败');
+    ElMessage.error(err.response?.data?.message || '获取试卷数据失败');
   } finally {
     loading.value = false;
   }
@@ -394,17 +417,18 @@ const saveExam = async () => {
       durationMinutes: exam.durationMinutes,
       passScore: exam.passScore,
       totalScore: computedTotalScore.value,
+      requiredFields: JSON.stringify(requiredFields.value),
       examRules: JSON.stringify(examRules),
       questions: questions.value
     };
 
-    const res = await axios.put(`/api/exams/${exam.id}`, payload);
+    const res = await api.put(`/exams/${exam.id}`, payload);
     if (res.data.success) {
       ElMessage.success('试卷与防作弊规则保存成功！');
       router.push('/admin/exams');
     }
   } catch (err) {
-    ElMessage.error('保存失败');
+    ElMessage.error(err.response?.data?.message || '保存失败');
   }
 };
 

@@ -104,27 +104,42 @@
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div v-if="requiredFields.includes('student_id') || true">
+            <div>
               <label class="block font-semibold text-gray-600 mb-1">
-                学号 / 工号 <span v-if="requiredFields.includes('student_id')" class="text-red-500">*</span>
+                学号 / 工号 <span v-if="requiredFields.includes('student_id')" class="text-red-500">* (必填)</span>
               </label>
               <el-input
                 v-model="userInfoForm.student_id"
-                placeholder="请输入学号或工号（选填）"
+                :placeholder="requiredFields.includes('student_id') ? '请输入学号或工号（必填）' : '请输入学号或工号（选填）'"
                 size="default"
                 clearable
+                @input="nameHighlight = false"
               />
             </div>
 
-            <div v-if="requiredFields.includes('department') || true">
+            <div>
               <label class="block font-semibold text-gray-600 mb-1">
-                班级 / 部门 / 班组
+                班级 / 部门 / 班组 <span v-if="requiredFields.includes('department')" class="text-red-500">* (必填)</span>
               </label>
               <el-input
                 v-model="userInfoForm.department"
-                placeholder="例如：施工一组 / 运维部（选填）"
+                :placeholder="requiredFields.includes('department') ? '请输入部门或班组（必填）' : '例如：施工一组 / 运维部（选填）'"
                 size="default"
                 clearable
+                @input="nameHighlight = false"
+              />
+            </div>
+
+            <div v-if="requiredFields.includes('phone')" class="sm:col-span-2">
+              <label class="block font-semibold text-gray-600 mb-1">
+                手机号码 <span class="text-red-500">* (必填)</span>
+              </label>
+              <el-input
+                v-model="userInfoForm.phone"
+                placeholder="请输入您的手机号码（必填）"
+                size="default"
+                clearable
+                @input="nameHighlight = false"
               />
             </div>
           </div>
@@ -273,7 +288,7 @@
       <div class="text-center py-2 space-y-2">
         <p class="text-red-600 font-bold text-base">检测到您离开了考试页面！</p>
         <p class="text-xs text-gray-500 leading-relaxed">
-          系统已记录您的切屏行为（当前已切屏: <b class="text-red-600 font-bold">{{ switchCount }}</b> 次）。达到 3 次将强制自动交卷！
+          系统已记录您的切屏行为（当前已切屏: <b class="text-red-600 font-bold">{{ switchCount }}</b> 次）。达到 {{ maxSwitchCount }} 次将强制自动交卷！
         </p>
       </div>
       <template #footer>
@@ -315,7 +330,8 @@ const nameHighlight = ref(false);
 const userInfoForm = reactive({
   name: '',
   student_id: '',
-  department: ''
+  department: '',
+  phone: ''
 });
 
 const requiredFields = ref(['name']);
@@ -326,6 +342,10 @@ const remainingSeconds = ref(0);
 let timerInterval = null;
 const switchCount = ref(0);
 const showCheatingWarning = ref(false);
+const maxSwitchCount = computed(() => {
+  const n = Number(exam.value?.examRules?.maxSwitchCount);
+  return n > 0 ? n : 3;
+});
 
 // 无操作检测
 const showIdleWarning = ref(false);
@@ -435,16 +455,30 @@ const handleVisibilityChange = () => {
   if (document.hidden && exam.value?.examRules?.preventCheating) {
     switchCount.value++;
     showCheatingWarning.value = true;
-    if (switchCount.value >= 3) {
-      ElMessage.error('频繁切屏超过 3 次上限，系统强制交卷！');
+    if (switchCount.value >= maxSwitchCount.value) {
+      ElMessage.error(`频繁切屏超过 ${maxSwitchCount.value} 次上限，系统强制交卷！`);
       executeSubmit();
     }
+  }
+};
+
+let lastActivityReset = 0;
+const handleUserActivity = () => {
+  if (showIdleWarning.value) return;
+  const now = Date.now();
+  if (now - lastActivityReset > 3000) {
+    lastActivityReset = now;
+    resetIdleTimer();
   }
 };
 
 const bindAntiCheating = () => {
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('scroll', handleUserActivity);
+  window.removeEventListener('touchstart', handleUserActivity);
+  window.addEventListener('scroll', handleUserActivity, { passive: true });
+  window.addEventListener('touchstart', handleUserActivity, { passive: true });
 };
 
 // 无操作检测
@@ -453,7 +487,7 @@ const resetIdleTimer = () => {
   clearInterval(idleCountdownInterval);
   clearTimeout(idleTimer);
 
-  const idleSeconds = exam.value?.examRules?.idleTimeoutSeconds || 120;
+  const idleSeconds = Number(exam.value?.examRules?.idleTimeoutSeconds) || 120;
   idleTimer = setTimeout(() => {
     showIdleWarning.value = true;
     idleCountdown.value = 10;
@@ -467,21 +501,31 @@ const resetIdleTimer = () => {
   }, idleSeconds * 1000);
 };
 
-// 交卷前校验：若未填姓名平滑滚动回顶部姓名框，未答完题目弹出温馨确认
+// 交卷前校验：校验全部配置的必填个人信息字段，未填则平滑滚动回顶部信息区
 const handlePreSubmit = async () => {
-  if (requiredFields.value.includes('name') && !userInfoForm.name?.trim()) {
-    ElMessage.warning('请在试卷顶部填写您的姓名再交卷哦！');
-    nameHighlight.value = true;
-    // 平滑滚动回试卷顶部考生信息登记区域
-    const target = document.getElementById('candidate-info-section');
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+  const fieldLabels = {
+    name: '姓名',
+    student_id: '学号 / 工号',
+    department: '部门 / 班级',
+    phone: '手机号码'
+  };
+
+  for (const field of requiredFields.value) {
+    if (fieldLabels[field] && !String(userInfoForm[field] || '').trim()) {
+      ElMessage.warning(`请在试卷顶部填写您的【${fieldLabels[field]}】后再交卷！`);
+      nameHighlight.value = true;
+      const target = document.getElementById('candidate-info-section');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      if (field === 'name') {
+        await nextTick();
+        nameInputRef.value?.focus?.();
+      }
+      return;
     }
-    await nextTick();
-    nameInputRef.value?.focus?.();
-    return;
   }
 
   const totalQuestions = exam.value?.questions?.length || 0;
@@ -520,10 +564,13 @@ const handlePreSubmit = async () => {
 
 // 执行交卷提交
 const executeSubmit = async () => {
+  if (submitting.value) return;
   clearInterval(timerInterval);
   clearTimeout(idleTimer);
   clearInterval(idleCountdownInterval);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('scroll', handleUserActivity);
+  window.removeEventListener('touchstart', handleUserActivity);
 
   submitting.value = true;
   try {
@@ -536,10 +583,17 @@ const executeSubmit = async () => {
 
     const res = await axios.post('/api/submissions', payload);
     if (res.data?.success) {
+      const resultPayload = res.data.data;
+      const subId = resultPayload?.submissionId;
+      try {
+        if (subId) {
+          sessionStorage.setItem(`exam_result_${subId}`, JSON.stringify(resultPayload));
+        }
+      } catch (e) {}
       ElMessage.success('试卷提交成功！正在生成成绩单...');
       router.push({
         name: 'ExamResult',
-        query: { resultData: JSON.stringify(res.data.data) }
+        query: subId ? { id: subId } : { resultData: JSON.stringify(resultPayload) }
       });
     } else {
       throw new Error(res.data?.message || '提交失败');
@@ -559,5 +613,7 @@ onUnmounted(() => {
   clearTimeout(idleTimer);
   clearInterval(idleCountdownInterval);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('scroll', handleUserActivity);
+  window.removeEventListener('touchstart', handleUserActivity);
 });
 </script>

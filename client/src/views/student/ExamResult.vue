@@ -65,6 +65,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
+import axios from 'axios';
 
 const route = useRoute();
 const result = ref({
@@ -81,7 +82,28 @@ const formatAns = (ans) => {
   return String(ans);
 };
 
-onMounted(() => {
+onMounted(async () => {
+  const subId = route.query.id;
+  if (subId) {
+    try {
+      const cached = sessionStorage.getItem(`exam_result_${subId}`);
+      if (cached) {
+        result.value = JSON.parse(cached);
+        return;
+      }
+    } catch (e) {}
+
+    // 刷新页面或新标签页打开时，通过 submissionId 从后端拉取成绩单
+    try {
+      const res = await axios.get(`/api/submissions/result/${subId}`);
+      if (res.data?.success && res.data?.data) {
+        result.value = res.data.data;
+        return;
+      }
+    } catch (e) {}
+  }
+
+  // 兼容历史 resultData 传参
   if (route.query.resultData) {
     try {
       result.value = JSON.parse(route.query.resultData);

@@ -2,7 +2,8 @@
   <el-dialog
     v-model="visible"
     :title="'📋 ' + (exam?.title || '试卷') + ' - 正确答案一键复制'"
-    width="620px"
+    width="94%"
+    style="max-width: 620px"
     center
     destroy-on-close
   >

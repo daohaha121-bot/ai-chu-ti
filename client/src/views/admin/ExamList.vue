@@ -181,11 +181,14 @@ const fetchExams = async () => {
 };
 
 const handleStatusChange = async (row) => {
+  const newStatus = row.status;
   try {
-    await api.put(`/exams/${row.id}`, { status: row.status });
-    ElMessage.success(`试卷已切换为 ${row.status === 'active' ? '开启' : '关闭'}`);
+    await api.put(`/exams/${row.id}`, { status: newStatus });
+    ElMessage.success(`试卷已切换为 ${newStatus === 'active' ? '开启' : '关闭'}`);
   } catch (err) {
-    ElMessage.error('状态更新失败');
+    // 更新失败时回滚开关状态，保持界面与数据库一致
+    row.status = newStatus === 'active' ? 'closed' : 'active';
+    ElMessage.error(err.response?.data?.message || '状态更新失败');
   }
 };
 

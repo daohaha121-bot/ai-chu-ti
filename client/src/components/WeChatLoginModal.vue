@@ -2,7 +2,8 @@
   <el-dialog
     v-model="visible"
     title="登录创作者工作台"
-    width="420px"
+    width="92%"
+    style="max-width: 420px"
     center
     :close-on-click-modal="false"
     class="rounded-2xl"
@@ -52,7 +53,7 @@
               v-model="devPassword"
               type="password"
               show-password
-              placeholder="请输入开发者管理员口令 (默认: admin888)"
+              placeholder="请输入开发者管理员口令"
               size="large"
               @keyup.enter="handleDevLogin"
             />

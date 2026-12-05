@@ -2,7 +2,8 @@
   <el-dialog
     v-model="visible"
     title="官方标准化考生成绩总表 · 预览与高清导出"
-    width="1000px"
+    width="96%"
+    style="max-width: 1000px"
     top="3vh"
     center
     destroy-on-close

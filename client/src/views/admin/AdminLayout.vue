@@ -207,7 +207,8 @@
     <el-dialog
       v-model="showMobileQrdialog"
       title="📱 手机扫码直达后台管理"
-      width="420px"
+      width="92%"
+      style="max-width: 420px"
       center
       destroy-on-close
     >
@@ -242,7 +243,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import QrcodeVue from 'qrcode.vue';
 import api from '../../utils/api';
@@ -305,7 +306,8 @@ const openPayModal = () => {
 
 const onLoginSuccess = (user) => {
   currentUser.value = user;
-  fetchCurrentUser();
+  // 登录后刷新页面，让当前视图立即以新身份拉取最新数据
+  window.location.reload();
 };
 
 const onPaySuccess = () => {
@@ -319,13 +321,30 @@ const handleLogout = () => {
   window.location.reload();
 };
 
+const handleOpenLoginEvent = () => {
+  loginModalRef.value?.open();
+};
+
 onMounted(async () => {
+  window.addEventListener('open-login-modal', handleOpenLoginEvent);
   fetchCurrentUser();
   try {
     const res = await api.get('/config');
-    if (res.data.success && res.data.data.platformName) {
-      platformName.value = res.data.data.platformName;
+    if (res.data.success && res.data.data) {
+      if (res.data.data.platformName) {
+        platformName.value = res.data.data.platformName;
+      }
+      // 同步自定义域名到 localStorage，保证所有二维码链接与后台设置一致
+      if (res.data.data.customDomain && res.data.data.customDomain.trim()) {
+        localStorage.setItem('customDomain', res.data.data.customDomain.trim());
+      } else {
+        localStorage.removeItem('customDomain');
+      }
     }
   } catch (err) {}
+});
+
+onUnmounted(() => {
+  window.removeEventListener('open-login-modal', handleOpenLoginEvent);
 });
 </script>

@@ -5,7 +5,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import xlsx from 'xlsx';
 import { PrismaClient } from '@prisma/client';
-import { parseFileContent } from '../services/aiService.js';
+import { parseFileContent, callGeminiWithFailover } from '../services/aiService.js';
 import { parseToken } from './authRoutes.js';
 import dotenv from 'dotenv';
 
@@ -360,42 +360,8 @@ router.post('/ai-parse', upload.single('file'), async (req, res) => {
 ${documentText.slice(0, 15000)}
 `;
 
-    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-
-    const response = await fetch(apiUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.2
-        }
-      })
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      fs.unlinkSync(req.file.path);
-      return res.status(500).json({ success: false, message: `AI 提取服务响应失败 (${response.status}): ${errorText}` });
-    }
-
-    const aiResData = await response.json();
-    const textResult = aiResData.candidates?.[0]?.content?.parts?.[0]?.text;
-
-    if (!textResult) {
-      fs.unlinkSync(req.file.path);
-      return res.status(500).json({ success: false, message: 'AI 未能返回有效的题目解析内容。' });
-    }
-
-    const cleanJsonText = textResult.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-    let parsedData = {};
-    try {
-      parsedData = JSON.parse(cleanJsonText);
-    } catch (parseErr) {
-      fs.unlinkSync(req.file.path);
-      return res.status(500).json({ success: false, message: 'AI 返回的数据无法解析为有效 JSON: ' + parseErr.message });
-    }
+    // 使用多模型容灾故障转移机制解析题库文档
+    const parsedData = await callGeminiWithFailover(prompt, { temperature: 0.2 });
 
     const questions = parsedData.questions || [];
     if (questions.length === 0) {

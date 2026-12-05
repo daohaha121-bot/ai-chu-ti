@@ -1,7 +1,7 @@
 import express from 'express';
 import { PrismaClient } from '@prisma/client';
 import crypto from 'crypto';
-import { parseToken } from './authRoutes.js';
+import { parseToken, requireAuth, requireDeveloper } from './authRoutes.js';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -29,14 +29,22 @@ const DEFAULT_PLANS = [
   }
 ];
 
+// 从数据库读取最新生效的定价套餐（兼容开发者自定义调价）
+async function getCurrentPlans() {
+  const config = await prisma.systemConfig.findUnique({ where: { id: 'default' } });
+  if (config && config.pricingPlans) {
+    try {
+      const parsed = JSON.parse(config.pricingPlans);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch (e) {}
+  }
+  return DEFAULT_PLANS;
+}
+
 // 获取变现套餐定价列表
 router.get('/plans', async (req, res) => {
   try {
-    const config = await prisma.systemConfig.findUnique({ where: { id: 'default' } });
-    let plans = DEFAULT_PLANS;
-    if (config && config.pricingPlans) {
-      plans = JSON.parse(config.pricingPlans);
-    }
+    const plans = await getCurrentPlans();
     res.json({ success: true, data: plans });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -44,13 +52,8 @@ router.get('/plans', async (req, res) => {
 });
 
 // 开发者保存修改定价套餐
-router.put('/plans', async (req, res) => {
+router.put('/plans', requireDeveloper, async (req, res) => {
   try {
-    const session = parseToken(req.headers.authorization);
-    if (!session || session.role !== 'developer') {
-      return res.status(403).json({ success: false, message: '需要开发者权限' });
-    }
-
     const { plans } = req.body;
     await prisma.systemConfig.upsert({
       where: { id: 'default' },
@@ -65,15 +68,11 @@ router.put('/plans', async (req, res) => {
 });
 
 // 创建变现订单
-router.post('/create', async (req, res) => {
+router.post('/create', requireAuth, async (req, res) => {
   try {
-    const session = parseToken(req.headers.authorization);
-    if (!session || !session.userId) {
-      return res.status(401).json({ success: false, message: '请先登录' });
-    }
-
     const { planType } = req.body;
-    const plan = DEFAULT_PLANS.find(p => p.type === planType);
+    const plans = await getCurrentPlans();
+    const plan = plans.find(p => p.type === planType);
     if (!plan) {
       return res.status(400).json({ success: false, message: '无效的购买套餐' });
     }
@@ -83,10 +82,10 @@ router.post('/create', async (req, res) => {
     const order = await prisma.order.create({
       data: {
         orderNo,
-        userId: session.userId,
+        userId: req.session.userId,
         planType: plan.type,
         planName: plan.name,
-        amount: plan.price,
+        amount: parseFloat(plan.price) || 0,
         status: 'pending'
       }
     });
@@ -107,12 +106,15 @@ router.post('/create', async (req, res) => {
 });
 
 // 模拟支付成功 / 支付回调核心处理
-router.post('/pay-mock', async (req, res) => {
+router.post('/pay-mock', requireAuth, async (req, res) => {
   try {
     const { orderNo } = req.body;
     const order = await prisma.order.findUnique({ where: { orderNo } });
     if (!order) {
       return res.status(404).json({ success: false, message: '订单不存在' });
+    }
+    if (order.userId !== req.session.userId && req.session.role !== 'developer') {
+      return res.status(403).json({ success: false, message: '无权操作他人订单' });
     }
 
     if (order.status === 'paid') {

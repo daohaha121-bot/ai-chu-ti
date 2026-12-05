@@ -83,7 +83,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
-import axios from 'axios';
+import api from '../../utils/api';
 
 const config = reactive({
   platformName: 'AI 智能考试平台',
@@ -102,7 +102,7 @@ const paymentConfig = reactive({
 
 const fetchConfig = async () => {
   try {
-    const res = await axios.get('/api/config');
+    const res = await api.get('/config');
     if (res.data.success) {
       const data = res.data.data;
       config.platformName = data.platformName;
@@ -120,16 +120,21 @@ const fetchConfig = async () => {
 
 const saveConfig = async () => {
   try {
-    await axios.put('/api/config', {
+    await api.put('/config', {
       platformName: config.platformName,
       logoUrl: config.logoUrl,
       watermarkText: config.watermarkText,
       customDomain: config.customDomain,
       paymentConfig
     });
+    if (config.customDomain && config.customDomain.trim()) {
+      localStorage.setItem('customDomain', config.customDomain.trim());
+    } else {
+      localStorage.removeItem('customDomain');
+    }
     ElMessage.success('系统品牌与域名配置保存成功！');
   } catch (err) {
-    ElMessage.error('保存配置失败');
+    ElMessage.error(err.response?.data?.message || '保存配置失败');
   }
 };
 

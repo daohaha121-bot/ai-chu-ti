@@ -2,13 +2,14 @@
   <el-dialog
     v-model="visible"
     title="📜 考生官方成绩证明单"
-    width="580px"
+    width="94%"
+    style="max-width: 580px"
     center
     destroy-on-close
   >
     <div class="space-y-4">
-      <!-- 渲染的高清证书卡片 (html2canvas 导出区域) -->
-      <div class="flex justify-center p-2 bg-gray-100 rounded-xl overflow-hidden">
+      <!-- 渲染的高清证书卡片 (html-to-image 导出区域) -->
+      <div class="flex justify-center p-2 bg-gray-100 rounded-xl overflow-x-auto">
         <div
           id="candidate-cert-capture-area"
           class="w-[480px] bg-amber-50/40 p-8 rounded-2xl shadow-md border-4 border-amber-900/20 relative text-gray-800"
@@ -131,8 +132,8 @@
 <script setup>
 import { ref, computed } from 'vue';
 import { ElMessage } from 'element-plus';
-import html2canvas from 'html2canvas';
-import { downloadCanvas } from '../utils/downloadHelper';
+import { toPng } from 'html-to-image';
+import { downloadDataUrl } from '../utils/downloadHelper';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -159,7 +160,7 @@ const formatDate = (dateStr, dateOnly = false) => {
   return d.toLocaleString('zh-CN', { hour12: false });
 };
 
-// 导出 2x 高清证明图片
+// 导出 2x 高清证明图片（采用 html-to-image 原生兼容现代 CSS 色彩与渐变）
 const downloadCertificate = async () => {
   const element = document.getElementById('candidate-cert-capture-area');
   if (!element) return;
@@ -167,20 +168,21 @@ const downloadCertificate = async () => {
   downloading.value = true;
   try {
     ElMessage.info('正在生成官方成绩证明图片...');
-    const canvas = await html2canvas(element, {
-      scale: 2,
-      useCORS: true,
-      allowTaint: true,
-      logging: false,
+    const dataUrl = await toPng(element, {
+      pixelRatio: 2,
+      cacheBust: true,
       backgroundColor: '#ffffff'
     });
-    const candidateName = props.submission?.userInfo?.name || '考生';
-    const examTitle = props.exam?.title || '考试';
-    downloadCanvas(canvas, `${candidateName}_${examTitle}_成绩证明单.png`);
+    if (!dataUrl || dataUrl.length < 100) {
+      throw new Error('生成的成绩证明图片为空');
+    }
+    const candidateName = (props.submission?.userInfo?.name || '考生').replace(/[\\/:*?"<>|]/g, '_');
+    const examTitle = (props.exam?.title || '考试').replace(/[\\/:*?"<>|]/g, '_');
+    downloadDataUrl(dataUrl, `${candidateName}_${examTitle}_成绩证明单.png`);
     ElMessage.success('成绩证明图片已成功保存！');
   } catch (err) {
     console.error('成绩单导出失败:', err);
-    ElMessage.error('导出失败: ' + err.message);
+    ElMessage.error('导出失败: ' + (err.message || '未知错误'));
   } finally {
     downloading.value = false;
   }

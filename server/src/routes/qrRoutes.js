@@ -1,21 +1,21 @@
 import express from 'express';
 import { PrismaClient } from '@prisma/client';
 import crypto from 'crypto';
-import { parseToken } from './authRoutes.js';
+import { parseToken, requireAuth, canAccessResource } from './authRoutes.js';
 
 const router = express.Router();
 const prisma = new PrismaClient();
 
-// 获取所有动态活码（区分开发者模式与创作者模式）
+// 获取所有动态活码（区分开发者模式与创作者模式，未登录仅见无主活码）
 router.get('/', async (req, res) => {
   try {
     const session = parseToken(req.headers.authorization);
-    let whereClause = {};
+    let whereClause = { userId: null };
 
-    if (!session || session.role !== 'developer') {
-      if (session && session.userId) {
-        whereClause = { OR: [{ userId: session.userId }, { userId: null }] };
-      }
+    if (session?.role === 'developer') {
+      whereClause = {};
+    } else if (session?.userId) {
+      whereClause = { OR: [{ userId: session.userId }, { userId: null }] };
     }
 
     const qrCodes = await prisma.qRCode.findMany({
@@ -104,8 +104,16 @@ router.post('/', async (req, res) => {
 });
 
 // 更新活码（切换关联试卷、更改启用/禁用状态等）
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireAuth, async (req, res) => {
   try {
+    const existing = await prisma.qRCode.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: '活码不存在' });
+    }
+    if (!canAccessResource(req.session, existing.userId)) {
+      return res.status(403).json({ success: false, message: '无权修改此活码' });
+    }
+
     const { title, examId, isActive, customLogo, expireAt } = req.body;
 
     const updatedQr = await prisma.qRCode.update({
@@ -149,27 +157,18 @@ router.get('/redirect/:codeKey', async (req, res) => {
     let targetExam = qr?.exam;
     let qrTitle = qr?.title || '在线标准化考核';
 
-    // 智能全域容错兜底：若二维码被误删或为旧活码，自动平滑匹配最新生效试卷，确保考生扫码 100% 秒进考场！
-    if (!qr || !targetExam) {
-      let fallbackExam = await prisma.exam.findUnique({
+    if (!qr) {
+      // 允许通过试卷 ID 直接进入答题，但不再错误跳转到其他无关试卷
+      const directExam = await prisma.exam.findUnique({
         where: { id: req.params.codeKey },
         include: { questions: { orderBy: { orderIndex: 'asc' } } }
       });
 
-      if (!fallbackExam) {
-        fallbackExam = await prisma.exam.findFirst({
-          where: { status: 'active' },
-          orderBy: { updatedAt: 'desc' },
-          include: { questions: { orderBy: { orderIndex: 'asc' } } }
-        });
+      if (!directExam) {
+        return res.status(404).json({ success: false, message: '该考试二维码不存在或已失效，请联系管理员获取最新二维码' });
       }
-
-      if (fallbackExam) {
-        targetExam = fallbackExam;
-        qrTitle = fallbackExam.title;
-      } else {
-        return res.status(404).json({ success: false, message: '暂无进行中的考试试卷，请联系管理员发布' });
-      }
+      targetExam = directExam;
+      qrTitle = directExam.title;
     } else {
       if (!qr.isActive) {
         return res.status(403).json({ success: false, message: '该考试二维码已暂停使用' });
@@ -179,6 +178,16 @@ router.get('/redirect/:codeKey', async (req, res) => {
         return res.status(403).json({ success: false, message: '该二维码已过期失效' });
       }
 
+      if (!targetExam) {
+        return res.status(404).json({ success: false, message: '该二维码暂未关联有效试卷，请联系管理员配置' });
+      }
+    }
+
+    if (targetExam.status === 'closed') {
+      return res.status(403).json({ success: false, message: '该考试已关闭，暂不支持作答' });
+    }
+
+    if (qr) {
       await prisma.qRCode.update({
         where: { id: qr.id },
         data: { scanCount: { increment: 1 } }
@@ -218,8 +227,16 @@ router.get('/redirect/:codeKey', async (req, res) => {
 });
 
 // 删除活码
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAuth, async (req, res) => {
   try {
+    const existing = await prisma.qRCode.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: '活码不存在' });
+    }
+    if (!canAccessResource(req.session, existing.userId)) {
+      return res.status(403).json({ success: false, message: '无权删除此活码' });
+    }
+
     await prisma.qRCode.delete({ where: { id: req.params.id } });
     res.json({ success: true, message: '活码删除成功' });
   } catch (error) {

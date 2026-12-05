@@ -173,7 +173,7 @@
 import { ref, reactive, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import axios from 'axios';
+import api from '../../utils/api';
 import CandidateCertModal from '@/components/CandidateCertModal.vue';
 import OfficialExamRosterModal from '@/components/OfficialExamRosterModal.vue';
 
@@ -203,10 +203,10 @@ const fetchData = async () => {
   loading.value = true;
   try {
     const [anaRes, subRes, cfgRes, examRes] = await Promise.all([
-      axios.get(`/api/submissions/analytics/${route.params.examId}`),
-      axios.get(`/api/submissions/exam/${route.params.examId}`),
-      axios.get('/api/config'),
-      axios.get(`/api/exams/${route.params.examId}`)
+      api.get(`/submissions/analytics/${route.params.examId}`),
+      api.get(`/submissions/exam/${route.params.examId}`),
+      api.get('/config'),
+      api.get(`/exams/${route.params.examId}`)
     ]);
 
     if (anaRes.data.success) analytics.value = anaRes.data.data;
@@ -214,7 +214,7 @@ const fetchData = async () => {
     if (cfgRes.data.success) Object.assign(systemConfig, cfgRes.data.data);
     if (examRes.data.success) examInfo.value = examRes.data.data;
   } catch (err) {
-    ElMessage.error('获取统计报表数据失败');
+    ElMessage.error(err.response?.data?.message || '获取统计报表数据失败');
   } finally {
     loading.value = false;
   }
@@ -239,7 +239,7 @@ const deleteSubmission = async (submission) => {
       }
     );
 
-    const res = await axios.delete(`/api/submissions/${submission.id}`);
+    const res = await api.delete(`/submissions/${submission.id}`);
     if (res.data.success) {
       ElMessage.success('成绩记录已删除，该考生答题资格已恢复');
       fetchData();
@@ -253,8 +253,28 @@ const deleteSubmission = async (submission) => {
   }
 };
 
-const exportExcel = () => {
-  window.open(`/api/submissions/export/excel/${route.params.examId}`, '_blank');
+const exportExcel = async () => {
+  try {
+    const res = await api.get(`/submissions/export/excel/${route.params.examId}`, {
+      responseType: 'blob'
+    });
+    const blob = new Blob([res.data], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const safeTitle = (examInfo.value?.title || '成绩单').replace(/[\\/:*?"<>|]/g, '_');
+    link.download = `${safeTitle}_成绩明细.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      if (link.parentNode) document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }, 600);
+  } catch (err) {
+    ElMessage.error(err.response?.data?.message || '导出 Excel 成绩单失败');
+  }
 };
 
 onMounted(fetchData);

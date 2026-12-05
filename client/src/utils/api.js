@@ -17,6 +17,8 @@ api.interceptors.response.use(
   (error) => {
     if (error.response?.data?.code === 'QUOTA_EXPIRED') {
       window.dispatchEvent(new CustomEvent('open-vip-modal', { detail: error.response.data }));
+    } else if (error.response?.status === 401 || error.response?.data?.code === 'AUTH_REQUIRED') {
+      window.dispatchEvent(new CustomEvent('open-login-modal', { detail: error.response?.data }));
     }
     return Promise.reject(error);
   }

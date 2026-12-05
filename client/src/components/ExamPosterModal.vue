@@ -2,7 +2,8 @@
   <el-dialog
     v-model="visible"
     :title="'🖼️ ' + (exam?.title || '考试') + ' - 专属宣传海报二维码'"
-    width="580px"
+    width="94%"
+    style="max-width: 580px"
     center
     destroy-on-close
   >

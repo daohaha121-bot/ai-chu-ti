@@ -34,6 +34,67 @@ export async function parseFileContent(file) {
 }
 
 /**
+ * 调用 Google Gemini API 并具备多模型自动故障转移能力
+ */
+export async function callGeminiWithFailover(prompt, { temperature = 0.7 } = {}) {
+  const apiKey = getApiKey();
+  if (!apiKey) {
+    throw new Error('未配置 AI API Key，请在 .env 中设置 AI_API_KEY。');
+  }
+
+  const candidateModels = [
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-flash-latest'
+  ];
+
+  let lastError = null;
+
+  for (const model of candidateModels) {
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    console.log(`[AI Service] 正在尝试调用模型: ${model}...`);
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature
+          }
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.warn(`[AI Service] 模型 ${model} 请求失败 (${response.status}):`, errorText.slice(0, 200));
+        lastError = new Error(`Gemini (${model}) 失败: ${errorText.slice(0, 200)}`);
+        continue;
+      }
+
+      const data = await response.json();
+      const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!textResult) {
+        lastError = new Error(`模型 ${model} 未返回有效内容`);
+        continue;
+      }
+
+      const cleanJsonText = textResult.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const parsed = JSON.parse(cleanJsonText);
+      console.log(`[AI Service] 模型 ${model} 解析成功！`);
+      return parsed;
+    } catch (err) {
+      console.error(`[AI Service] 调用 ${model} 异常:`, err.message);
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('所有 Gemini 模型均尝试失败，请稍后重试');
+}
+
+/**
  * 调用 Google Gemini API 智能生成结构化试卷 JSON
  */
 export async function generateExamWithAI({
@@ -45,11 +106,6 @@ export async function generateExamWithAI({
   totalScore = 100,
   referenceText = ''
 }) {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error('未配置 AI API Key，请在 .env 中设置 AI_API_KEY。');
-  }
-
   const prompt = `你是一位专业的出题专家。请根据以下配置和出题参考内容，生成一份完整的结构化试卷。
 
 【出题配置参数】
@@ -83,56 +139,7 @@ JSON 必须严格按照以下结构：
   ]
 }`;
 
-  // 备用模型故障转移列表：主模型繁忙时无缝切换到备用模型
-  const candidateModels = [
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-flash-latest'
-  ];
-
-  let lastError = null;
-
-  for (const model of candidateModels) {
-    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-    console.log(`[AI Service] 正在尝试调用模型: ${model}...`);
-
-    try {
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.7
-          }
-        })
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.warn(`[AI Service] 模型 ${model} 请求失败 (${response.status}):`, errorText.slice(0, 200));
-        lastError = new Error(`Gemini (${model}) 失败: ${errorText.slice(0, 200)}`);
-        continue;
-      }
-
-      const data = await response.json();
-      const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!textResult) {
-        lastError = new Error(`模型 ${model} 未返回有效内容`);
-        continue;
-      }
-
-      const cleanJsonText = textResult.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-      const examData = JSON.parse(cleanJsonText);
-      console.log(`[AI Service] 模型 ${model} 成功生成 ${examData.questions?.length || 0} 道题！`);
-      return examData;
-
-    } catch (err) {
-      console.error(`[AI Service] 调用 ${model} 异常:`, err.message);
-      lastError = err;
-    }
-  }
-
-  throw lastError || new Error('所有 Gemini 模型均尝试失败，请稍后重试');
+  const examData = await callGeminiWithFailover(prompt, { temperature: 0.7 });
+  console.log(`[AI Service] 成功生成 ${examData.questions?.length || 0} 道题！`);
+  return examData;
 }

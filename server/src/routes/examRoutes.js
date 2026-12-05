@@ -5,7 +5,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { generateExamWithAI, parseFileContent } from '../services/aiService.js';
-import { parseToken } from './authRoutes.js';
+import { parseToken, requireAuth, canAccessResource } from './authRoutes.js';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -121,19 +121,26 @@ router.post('/generate', upload.single('referenceFile'), async (req, res) => {
   } catch (error) {
     console.error('AI 出题失败:', error);
     res.status(500).json({ success: false, message: error.message });
+  } finally {
+    // 清理上传的临时参考文件，避免磁盘堆积
+    if (req.file && fs.existsSync(req.file.path)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch (e) {}
+    }
   }
 });
 
-// 获取试卷列表（开发者看全站，普通创作者只看自己）
+// 获取试卷列表（开发者看全站，普通创作者看自己与公共卷，未登录仅看公共无主卷）
 router.get('/', async (req, res) => {
   try {
     const session = parseToken(req.headers.authorization);
-    let whereClause = {};
+    let whereClause = { userId: null };
 
-    if (!session || session.role !== 'developer') {
-      if (session && session.userId) {
-        whereClause = { OR: [{ userId: session.userId }, { userId: null }] };
-      }
+    if (session?.role === 'developer') {
+      whereClause = {};
+    } else if (session?.userId) {
+      whereClause = { OR: [{ userId: session.userId }, { userId: null }] };
     }
 
     const exams = await prisma.exam.findMany({
@@ -153,18 +160,24 @@ router.get('/', async (req, res) => {
   }
 });
 
-// 获取试卷详情及题目
-router.get('/:id', async (req, res) => {
+// 获取试卷详情及题目（含标准答案，需登录权限，防止考生越权查看答案）
+router.get('/:id', requireAuth, async (req, res) => {
   try {
     const exam = await prisma.exam.findUnique({
       where: { id: req.params.id },
       include: {
         questions: {
           orderBy: { orderIndex: 'asc' }
+        },
+        qrCodes: {
+          select: { id: true, codeKey: true, title: true, isActive: true, scanCount: true }
         }
       }
     });
     if (!exam) return res.status(404).json({ success: false, message: '试卷不存在' });
+    if (!canAccessResource(req.session, exam.userId)) {
+      return res.status(403).json({ success: false, message: '无权查看此试卷详情' });
+    }
 
     res.json({ success: true, data: exam });
   } catch (error) {
@@ -172,50 +185,121 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// 更新/二次编辑试卷
-router.put('/:id', async (req, res) => {
+// 更新/二次编辑试卷（支持部分字段更新、保存考试限时、且保留原题目 ID 不破坏历史错题统计）
+router.put('/:id', requireAuth, async (req, res) => {
   try {
-    const { title, description, passScore, totalScore, requiredFields, examRules, status, questions } = req.body;
+    const existingExam = await prisma.exam.findUnique({
+      where: { id: req.params.id },
+      include: { questions: { select: { id: true } } }
+    });
+    if (!existingExam) {
+      return res.status(404).json({ success: false, message: '试卷不存在' });
+    }
+    if (!canAccessResource(req.session, existingExam.userId)) {
+      return res.status(403).json({ success: false, message: '无权修改此试卷' });
+    }
+
+    const {
+      title,
+      description,
+      durationMinutes,
+      passScore,
+      totalScore,
+      requiredFields,
+      examRules,
+      status,
+      questions
+    } = req.body;
+
+    const updateData = {};
+    if (title !== undefined) updateData.title = title;
+    if (description !== undefined) updateData.description = description;
+    if (durationMinutes !== undefined && !isNaN(parseInt(durationMinutes))) {
+      updateData.durationMinutes = parseInt(durationMinutes);
+    }
+    if (passScore !== undefined && !isNaN(parseFloat(passScore))) {
+      updateData.passScore = parseFloat(passScore);
+    }
+    if (totalScore !== undefined && !isNaN(parseFloat(totalScore))) {
+      updateData.totalScore = parseFloat(totalScore);
+    }
+    if (requiredFields !== undefined) {
+      updateData.requiredFields = typeof requiredFields === 'string'
+        ? requiredFields
+        : JSON.stringify(requiredFields);
+    }
+    if (examRules !== undefined) {
+      updateData.examRules = typeof examRules === 'string'
+        ? examRules
+        : JSON.stringify(examRules);
+    }
+    if (status !== undefined) updateData.status = status;
 
     const updatedExam = await prisma.$transaction(async (tx) => {
-      if (questions) {
-        await tx.question.deleteMany({ where: { examId: req.params.id } });
+      if (Array.isArray(questions)) {
+        const existingIdSet = new Set(existingExam.questions.map(q => q.id));
+        const keptIds = [];
+
+        for (let idx = 0; idx < questions.length; idx++) {
+          const q = questions[idx];
+          const questionPayload = {
+            type: q.type || 'single_choice',
+            stem: q.stem || '',
+            options: Array.isArray(q.options) ? JSON.stringify(q.options) : (q.options || null),
+            answer: typeof q.answer === 'object' && q.answer !== null
+              ? JSON.stringify(q.answer)
+              : String(q.answer ?? ''),
+            score: !isNaN(parseFloat(q.score)) ? parseFloat(q.score) : 5,
+            analysis: q.analysis || '',
+            orderIndex: idx
+          };
+
+          if (q.id && existingIdSet.has(q.id)) {
+            keptIds.push(q.id);
+            await tx.question.update({
+              where: { id: q.id },
+              data: questionPayload
+            });
+          } else {
+            const createdQ = await tx.question.create({
+              data: {
+                examId: req.params.id,
+                ...questionPayload
+              }
+            });
+            keptIds.push(createdQ.id);
+          }
+        }
+
+        // 仅删除已被用户移除的题目，保留未删题目的 UUID 以保证历史交卷错题统计完整
+        await tx.question.deleteMany({
+          where: {
+            examId: req.params.id,
+            id: { notIn: keptIds }
+          }
+        });
       }
 
       return await tx.exam.update({
         where: { id: req.params.id },
-        data: {
-          title,
-          description,
-          passScore: parseFloat(passScore),
-          totalScore: parseFloat(totalScore),
-          requiredFields: typeof requiredFields === 'string' ? requiredFields : JSON.stringify(requiredFields),
-          examRules: typeof examRules === 'string' ? examRules : JSON.stringify(examRules),
-          status,
-          questions: questions ? {
-            create: questions.map((q, idx) => ({
-              type: q.type,
-              stem: q.stem,
-              options: Array.isArray(q.options) ? JSON.stringify(q.options) : q.options,
-              answer: typeof q.answer === 'object' ? JSON.stringify(q.answer) : String(q.answer || ''),
-              score: parseFloat(q.score) || 5,
-              analysis: q.analysis || '',
-              orderIndex: idx
-            }))
-          } : undefined
-        },
-        include: { questions: true }
+        data: updateData,
+        include: {
+          questions: {
+            orderBy: { orderIndex: 'asc' }
+          }
+        }
       });
     });
 
     res.json({ success: true, data: updatedExam });
   } catch (error) {
+    console.error('更新试卷失败:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 });
 
 // 一键复制试卷（克隆试卷配置与所有题目，生成独立二维码，参考数据归零）
-router.post('/:id/duplicate', async (req, res) => {
+router.post('/:id/duplicate', requireAuth, async (req, res) => {
   try {
     const originExam = await prisma.exam.findUnique({
       where: { id: req.params.id },
@@ -228,6 +312,9 @@ router.post('/:id/duplicate', async (req, res) => {
 
     if (!originExam) {
       return res.status(404).json({ success: false, message: '要复制的试卷不存在' });
+    }
+    if (!canAccessResource(req.session, originExam.userId)) {
+      return res.status(403).json({ success: false, message: '无权复制此试卷' });
     }
 
     const newTitle = `${originExam.title} (副本)`;
@@ -285,8 +372,16 @@ router.post('/:id/duplicate', async (req, res) => {
 });
 
 // 删除试卷
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAuth, async (req, res) => {
   try {
+    const existingExam = await prisma.exam.findUnique({ where: { id: req.params.id } });
+    if (!existingExam) {
+      return res.status(404).json({ success: false, message: '试卷不存在' });
+    }
+    if (!canAccessResource(req.session, existingExam.userId)) {
+      return res.status(403).json({ success: false, message: '无权删除此试卷' });
+    }
+
     await prisma.exam.delete({ where: { id: req.params.id } });
     res.json({ success: true, message: '试卷删除成功' });
   } catch (error) {
