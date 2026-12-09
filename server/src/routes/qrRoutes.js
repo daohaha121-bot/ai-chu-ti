@@ -138,73 +138,88 @@ router.put('/:id', requireAuth, async (req, res) => {
   }
 });
 
-// C 端扫码公开重定向接口（获取活码绑定的活跃试卷及题目）
-router.get('/redirect/:codeKey', async (req, res) => {
-  try {
-    const qr = await prisma.qRCode.findUnique({
-      where: { codeKey: req.params.codeKey },
-      include: {
-        exam: {
-          include: {
-            questions: {
-              orderBy: { orderIndex: 'asc' }
-            }
+// 核心活码解析函数（供 /api/qr/redirect/:codeKey 与服务端首包 HTML 直出复用）
+export async function resolveExamByCodeKey(codeKey) {
+  const qr = await prisma.qRCode.findUnique({
+    where: { codeKey },
+    include: {
+      exam: {
+        include: {
+          questions: {
+            orderBy: { orderIndex: 'asc' }
           }
         }
       }
+    }
+  });
+
+  let targetExam = qr?.exam;
+  let qrTitle = qr?.title || '在线标准化考核';
+
+  if (!qr) {
+    const directExam = await prisma.exam.findUnique({
+      where: { id: codeKey },
+      include: { questions: { orderBy: { orderIndex: 'asc' } } }
     });
 
-    let targetExam = qr?.exam;
-    let qrTitle = qr?.title || '在线标准化考核';
-
-    if (!qr) {
-      // 允许通过试卷 ID 直接进入答题，但不再错误跳转到其他无关试卷
-      const directExam = await prisma.exam.findUnique({
-        where: { id: req.params.codeKey },
-        include: { questions: { orderBy: { orderIndex: 'asc' } } }
-      });
-
-      if (!directExam) {
-        return res.status(404).json({ success: false, message: '该考试二维码不存在或已失效，请联系管理员获取最新二维码' });
-      }
-      targetExam = directExam;
-      qrTitle = directExam.title;
-    } else {
-      if (!qr.isActive) {
-        return res.status(403).json({ success: false, message: '该考试二维码已暂停使用' });
-      }
-
-      if (qr.expireAt && new Date(qr.expireAt) < new Date()) {
-        return res.status(403).json({ success: false, message: '该二维码已过期失效' });
-      }
-
-      if (!targetExam) {
-        return res.status(404).json({ success: false, message: '该二维码暂未关联有效试卷，请联系管理员配置' });
-      }
+    if (!directExam) {
+      return {
+        httpStatus: 404,
+        payload: { success: false, message: '该考试二维码不存在或已失效，请联系管理员获取最新二维码' }
+      };
+    }
+    targetExam = directExam;
+    qrTitle = directExam.title;
+  } else {
+    if (!qr.isActive) {
+      return {
+        httpStatus: 403,
+        payload: { success: false, message: '该考试二维码已暂停使用' }
+      };
     }
 
-    if (targetExam.status === 'closed') {
-      return res.status(403).json({ success: false, message: '该考试已关闭，暂不支持作答' });
+    if (qr.expireAt && new Date(qr.expireAt) < new Date()) {
+      return {
+        httpStatus: 403,
+        payload: { success: false, message: '该二维码已过期失效' }
+      };
     }
 
-    if (qr) {
-      await prisma.qRCode.update({
-        where: { id: qr.id },
-        data: { scanCount: { increment: 1 } }
-      });
+    if (!targetExam) {
+      return {
+        httpStatus: 404,
+        payload: { success: false, message: '该二维码暂未关联有效试卷，请联系管理员配置' }
+      };
     }
+  }
 
-    const examRules = JSON.parse(targetExam.examRules || '{}');
-    const safeQuestions = targetExam.questions.map(q => ({
-      id: q.id,
-      type: q.type,
-      stem: q.stem,
-      options: q.options ? JSON.parse(q.options) : null,
-      score: q.score,
-      orderIndex: q.orderIndex
-    }));
+  if (targetExam.status === 'closed') {
+    return {
+      httpStatus: 403,
+      payload: { success: false, message: '该考试已关闭，暂不支持作答' }
+    };
+  }
 
-    res.json({
+  if (qr) {
+    await prisma.qRCode.update({
+      where: { id: qr.id },
+      data: { scanCount: { increment: 1 } }
+    });
+  }
+
+  const examRules = JSON.parse(targetExam.examRules || '{}');
+  const safeQuestions = targetExam.questions.map(q => ({
+    id: q.id,
+    type: q.type,
+    stem: q.stem,
+    options: q.options ? JSON.parse(q.options) : null,
+    score: q.score,
+    orderIndex: q.orderIndex
+  }));
+
+  return {
+    httpStatus: 200,
+    payload: {
       success: true,
       data: {
         qrTitle,
@@ -220,7 +235,15 @@ router.get('/redirect/:codeKey', async (req, res) => {
           questions: safeQuestions
         }
       }
-    });
+    }
+  };
+}
+
+// C 端扫码公开重定向接口（获取活码绑定的活跃试卷及题目）
+router.get('/redirect/:codeKey', async (req, res) => {
+  try {
+    const { httpStatus, payload } = await resolveExamByCodeKey(req.params.codeKey);
+    res.status(httpStatus).json(payload);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

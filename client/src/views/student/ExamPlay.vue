@@ -1,5 +1,15 @@
 <template>
-  <div class="min-h-screen bg-slate-50 flex flex-col justify-between" v-loading="loading">
+  <div class="min-h-screen bg-slate-50 flex flex-col justify-between relative">
+    <!-- 轻量级顶部悬浮提示 Toast (零第三方 UI 库依赖) -->
+    <div
+      v-if="toast.visible"
+      class="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2 max-w-[90vw] transition-all"
+      :class="toastClass"
+    >
+      <span>{{ toast.icon }}</span>
+      <span>{{ toast.message }}</span>
+    </div>
+
     <!-- 顶部状态吸顶 Header (实时考试进度与倒计时) -->
     <header v-if="exam" class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200 px-4 py-2.5 shadow-sm flex items-center justify-between">
       <div class="flex items-center gap-2 overflow-hidden mr-2">
@@ -13,31 +23,47 @@
       <div class="flex items-center gap-2.5 shrink-0">
         <!-- 倒计时 (若有限时) -->
         <div v-if="exam.durationMinutes > 0" class="flex items-center gap-1 bg-red-50 text-red-600 px-2.5 py-1 rounded-full text-xs font-bold border border-red-100">
-          <el-icon><Timer /></el-icon>
+          <span>⏱️</span>
           <span>{{ formatCountdown(remainingSeconds) }}</span>
         </div>
         <div v-else class="text-[11px] text-gray-400 hidden sm:inline-block">
           ⏱️ 不限时
         </div>
 
-        <el-button type="primary" size="small" class="font-bold shadow-sm" @click="handlePreSubmit">
+        <button
+          type="button"
+          class="bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg shadow-sm transition"
+          @click="handlePreSubmit"
+        >
           交卷
-        </el-button>
+        </button>
       </div>
     </header>
 
+    <!-- 加载中状态 -->
+    <main v-if="loading && !exam" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
+      <div class="w-10 h-10 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin mb-3"></div>
+      <p class="text-sm font-bold text-gray-700">正在急速加载考卷...</p>
+    </main>
+
     <!-- 加载失败/二维码异常兜底屏 -->
-    <main v-if="loadError && !loading" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
+    <main v-else-if="loadError && !loading" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
       <div class="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center text-3xl font-bold mb-4 shadow-sm">
         ⚠️
       </div>
       <h3 class="text-base font-bold text-gray-900 mb-1">未能获取到试卷信息</h3>
       <p class="text-xs text-gray-500 max-w-xs mb-5">{{ loadErrorMessage || '该二维码可能已过期或系统正在更新' }}</p>
-      <el-button type="primary" round @click="fetchExamData">重新加载</el-button>
+      <button
+        type="button"
+        class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-6 py-2.5 rounded-full shadow transition active:scale-95"
+        @click="fetchExamData"
+      >
+        重新加载
+      </button>
     </main>
 
     <!-- 主答题内容区：扫码秒开全卷，零阻断直达考题 -->
-    <main v-if="exam && !loadError" class="flex-1 max-w-2xl mx-auto w-full p-4 space-y-4 pb-28">
+    <main v-else-if="exam && !loadError" class="flex-1 max-w-2xl mx-auto w-full p-4 space-y-4 pb-28">
       <!-- 1. 试卷卷头信息卡片 -->
       <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-200/80 space-y-3">
         <div class="space-y-1">
@@ -74,7 +100,7 @@
         </div>
       </div>
 
-      <!-- 2. 卷头考生档案输入区 (紧凑嵌入试卷顶部，无需登录阻断，随时填写) -->
+      <!-- 2. 卷头考生档案输入区 -->
       <div
         id="candidate-info-section"
         class="bg-white p-5 rounded-2xl shadow-sm border transition-all duration-300"
@@ -93,12 +119,12 @@
             <label class="block font-bold text-gray-700 mb-1">
               考生真实姓名 <span v-if="requiredFields.includes('name')" class="text-red-500">* (必填)</span>
             </label>
-            <el-input
+            <input
               ref="nameInputRef"
               v-model="userInfoForm.name"
+              type="text"
               placeholder="请输入您的真实姓名（用于成绩归档）"
-              size="large"
-              clearable
+              class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition bg-white text-gray-900"
               @input="nameHighlight = false"
             />
           </div>
@@ -108,11 +134,11 @@
               <label class="block font-semibold text-gray-600 mb-1">
                 学号 / 工号 <span v-if="requiredFields.includes('student_id')" class="text-red-500">* (必填)</span>
               </label>
-              <el-input
+              <input
                 v-model="userInfoForm.student_id"
+                type="text"
                 :placeholder="requiredFields.includes('student_id') ? '请输入学号或工号（必填）' : '请输入学号或工号（选填）'"
-                size="default"
-                clearable
+                class="w-full px-3 py-2 text-sm rounded-xl border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition bg-white text-gray-900"
                 @input="nameHighlight = false"
               />
             </div>
@@ -121,11 +147,11 @@
               <label class="block font-semibold text-gray-600 mb-1">
                 班级 / 部门 / 班组 <span v-if="requiredFields.includes('department')" class="text-red-500">* (必填)</span>
               </label>
-              <el-input
+              <input
                 v-model="userInfoForm.department"
+                type="text"
                 :placeholder="requiredFields.includes('department') ? '请输入部门或班组（必填）' : '例如：施工一组 / 运维部（选填）'"
-                size="default"
-                clearable
+                class="w-full px-3 py-2 text-sm rounded-xl border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition bg-white text-gray-900"
                 @input="nameHighlight = false"
               />
             </div>
@@ -134,11 +160,11 @@
               <label class="block font-semibold text-gray-600 mb-1">
                 手机号码 <span class="text-red-500">* (必填)</span>
               </label>
-              <el-input
+              <input
                 v-model="userInfoForm.phone"
+                type="tel"
                 placeholder="请输入您的手机号码（必填）"
-                size="default"
-                clearable
+                class="w-full px-3 py-2 text-sm rounded-xl border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition bg-white text-gray-900"
                 @input="nameHighlight = false"
               />
             </div>
@@ -146,14 +172,13 @@
         </div>
       </div>
 
-      <!-- 3. 全部题目列表 (直接展现，扫码即览) -->
+      <!-- 3. 全部题目列表 -->
       <div
         v-for="(q, idx) in exam.questions"
         :key="q.id"
         :id="'question-item-' + q.id"
         class="bg-white p-5 rounded-2xl shadow-sm border border-gray-200 space-y-3 transition-all"
       >
-        <!-- 题目序号、题型与分值 -->
         <div class="flex items-center justify-between text-xs border-b border-gray-100 pb-2.5">
           <div class="flex items-center gap-1.5">
             <span class="font-extrabold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md text-xs">
@@ -166,12 +191,11 @@
           <span class="font-bold text-gray-500">{{ q.score }} 分</span>
         </div>
 
-        <!-- 题干 -->
         <div class="text-[15px] font-bold text-gray-900 leading-relaxed whitespace-pre-line">
           {{ q.stem }}
         </div>
 
-        <!-- 选项: 单选题 -->
+        <!-- 单选题 -->
         <div v-if="q.type === 'single_choice'" class="space-y-2.5 pt-1">
           <div
             v-for="(opt, oIdx) in q.options"
@@ -192,7 +216,7 @@
           </div>
         </div>
 
-        <!-- 选项: 多选题 -->
+        <!-- 多选题 -->
         <div v-else-if="q.type === 'multi_choice'" class="space-y-2.5 pt-1">
           <div class="text-[11px] text-amber-600 font-semibold mb-1">（多选，请勾选所有正确选项）</div>
           <div
@@ -240,80 +264,122 @@
         </div>
 
         <!-- 填空题 & 简答题 -->
-        <div v-else-if="['fill_blank', 'short_answer'].includes(q.type)" class="pt-1">
-          <el-input
+        <div v-else-if="q.type === 'short_answer'" class="pt-1">
+          <textarea
             v-model="userAnswers[q.id]"
-            :type="q.type === 'short_answer' ? 'textarea' : 'text'"
-            :rows="q.type === 'short_answer' ? 4 : 1"
-            :placeholder="q.type === 'short_answer' ? '请在此输入您的论述或答题要点...' : '请在此填写您的答案...'"
-            size="large"
+            rows="4"
+            placeholder="请在此输入您的论述或答题要点..."
+            class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition bg-white text-gray-900"
+            @input="resetIdleTimer"
+          ></textarea>
+        </div>
+        <div v-else-if="q.type === 'fill_blank'" class="pt-1">
+          <input
+            v-model="userAnswers[q.id]"
+            type="text"
+            placeholder="请在此填写您的答案..."
+            class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition bg-white text-gray-900"
             @input="resetIdleTimer"
           />
         </div>
       </div>
     </main>
 
-    <!-- 4. 底部吸底操作浮动栏 (Fixed Bottom Floating Bar) -->
+    <!-- 4. 底部吸底操作浮动栏 -->
     <footer v-if="exam && !loadError" class="sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-gray-200 px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
       <div class="max-w-2xl mx-auto flex items-center justify-between gap-4">
-        <!-- 答题进度信息 -->
         <div class="flex-1">
           <div class="flex items-center justify-between text-xs mb-1.5">
             <span class="font-bold text-gray-700">答题进度</span>
             <span class="font-extrabold text-blue-600">{{ answeredCount }} / {{ exam.questions.length }} 题</span>
           </div>
-          <el-progress
-            :percentage="Math.round((answeredCount / (exam.questions.length || 1)) * 100)"
-            :stroke-width="6"
-            :show-text="false"
-            status="primary"
-          />
+          <div class="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+            <div
+              class="h-full bg-blue-600 rounded-full transition-all duration-300"
+              :style="{ width: Math.round((answeredCount / (exam.questions.length || 1)) * 100) + '%' }"
+            ></div>
+          </div>
         </div>
 
-        <!-- 交卷主按钮 -->
-        <el-button
-          type="primary"
-          size="large"
-          class="font-extrabold px-6 rounded-xl shadow-md text-sm shrink-0"
-          :loading="submitting"
+        <button
+          type="button"
+          class="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 active:scale-95 text-white font-extrabold px-6 py-3 rounded-xl shadow-md text-sm shrink-0 flex items-center gap-1.5 transition"
+          :disabled="submitting"
           @click="handlePreSubmit"
         >
-          <span>🚀 提交试卷</span>
-        </el-button>
+          <span v-if="submitting" class="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin"></span>
+          <span>{{ submitting ? '正在交卷...' : '🚀 提交试卷' }}</span>
+        </button>
       </div>
     </footer>
 
-    <!-- 切屏警告弹窗 -->
-    <el-dialog v-model="showCheatingWarning" title="⚠️ 切屏监控警告" width="90%" center :show-close="false">
-      <div class="text-center py-2 space-y-2">
-        <p class="text-red-600 font-bold text-base">检测到您离开了考试页面！</p>
-        <p class="text-xs text-gray-500 leading-relaxed">
-          系统已记录您的切屏行为（当前已切屏: <b class="text-red-600 font-bold">{{ switchCount }}</b> 次）。达到 {{ maxSwitchCount }} 次将强制自动交卷！
-        </p>
+    <!-- 交卷二次确认弹窗 -->
+    <div v-if="confirmModal.visible" class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-4">
+        <h3 class="text-base font-black text-gray-900 text-center">交卷确认</h3>
+        <p class="text-sm text-gray-600 text-center leading-relaxed">{{ confirmModal.message }}</p>
+        <div class="grid grid-cols-2 gap-3 pt-1">
+          <button
+            type="button"
+            class="py-2.5 rounded-xl border border-gray-300 text-gray-700 font-bold text-sm hover:bg-gray-50 active:scale-95 transition"
+            @click="confirmModal.visible = false"
+          >
+            {{ confirmModal.cancelText }}
+          </button>
+          <button
+            type="button"
+            class="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow active:scale-95 transition"
+            @click="confirmModal.visible = false; executeSubmit()"
+          >
+            {{ confirmModal.confirmText }}
+          </button>
+        </div>
       </div>
-      <template #footer>
-        <el-button type="primary" class="w-full font-bold" @click="showCheatingWarning = false">我已知晓，继续答题</el-button>
-      </template>
-    </el-dialog>
+    </div>
+
+    <!-- 切屏警告弹窗 -->
+    <div v-if="showCheatingWarning" class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-4 text-center">
+        <h3 class="text-base font-black text-gray-900">⚠️ 切屏监控警告</h3>
+        <div class="space-y-2">
+          <p class="text-red-600 font-bold text-base">检测到您离开了考试页面！</p>
+          <p class="text-xs text-gray-500 leading-relaxed">
+            系统已记录您的切屏行为（当前已切屏: <b class="text-red-600 font-bold">{{ switchCount }}</b> 次）。达到 {{ maxSwitchCount }} 次将强制自动交卷！
+          </p>
+        </div>
+        <button
+          type="button"
+          class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow active:scale-95 transition"
+          @click="showCheatingWarning = false"
+        >
+          我已知晓，继续答题
+        </button>
+      </div>
+    </div>
 
     <!-- 无操作检测超时提醒弹窗 -->
-    <el-dialog v-model="showIdleWarning" title="⏱️ 无操作提醒" width="90%" center :show-close="false">
-      <div class="text-center py-2 space-y-2">
-        <p class="text-amber-600 font-bold text-base">您已较长时间未操作试卷！</p>
-        <p class="text-xs text-gray-500">为防止替考，若 <b class="text-red-500">{{ idleCountdown }}</b> 秒内无响应将自动提交试卷。</p>
+    <div v-if="showIdleWarning" class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-4 text-center">
+        <h3 class="text-base font-black text-gray-900">⏱️ 无操作提醒</h3>
+        <div class="space-y-2">
+          <p class="text-amber-600 font-bold text-base">您已较长时间未操作试卷！</p>
+          <p class="text-xs text-gray-500">为防止替考，若 <b class="text-red-500">{{ idleCountdown }}</b> 秒内无响应将自动提交试卷。</p>
+        </div>
+        <button
+          type="button"
+          class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow active:scale-95 transition"
+          @click="resetIdleTimer"
+        >
+          恢复答题状态
+        </button>
       </div>
-      <template #footer>
-        <el-button type="primary" class="w-full font-bold" @click="resetIdleTimer">恢复答题状态</el-button>
-      </template>
-    </el-dialog>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import axios from 'axios';
 
 const route = useRoute();
 const router = useRouter();
@@ -326,6 +392,34 @@ const exam = ref(null);
 
 const nameInputRef = ref(null);
 const nameHighlight = ref(false);
+
+const toast = reactive({ visible: false, message: '', type: 'info', icon: 'ℹ️' });
+let toastTimer = null;
+const showToast = (message, type = 'info') => {
+  clearTimeout(toastTimer);
+  const icons = { success: '✅', warning: '⚠️', error: '❌', info: 'ℹ️' };
+  toast.message = message;
+  toast.type = type;
+  toast.icon = icons[type] || 'ℹ️';
+  toast.visible = true;
+  toastTimer = setTimeout(() => {
+    toast.visible = false;
+  }, 3200);
+};
+
+const toastClass = computed(() => {
+  if (toast.type === 'success') return 'bg-emerald-600 text-white';
+  if (toast.type === 'warning') return 'bg-amber-500 text-white';
+  if (toast.type === 'error') return 'bg-red-600 text-white';
+  return 'bg-slate-800 text-white';
+});
+
+const confirmModal = reactive({
+  visible: false,
+  message: '',
+  confirmText: '确认交卷',
+  cancelText: '继续作答'
+});
 
 const userInfoForm = reactive({
   name: '',
@@ -390,50 +484,69 @@ const formatCountdown = (sec) => {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 };
 
-// 获取试卷数据并秒级渲染全卷
+// 应用加载好的试卷数据
+const applyExamPayload = (examData) => {
+  exam.value = examData;
+  requiredFields.value = exam.value.requiredFields || ['name'];
+
+  exam.value.questions.forEach(q => {
+    if (q.type === 'multi_choice') {
+      userAnswers[q.id] = [];
+    }
+  });
+
+  if (exam.value.durationMinutes > 0) {
+    remainingSeconds.value = exam.value.durationMinutes * 60;
+    clearInterval(timerInterval);
+    timerInterval = setInterval(() => {
+      remainingSeconds.value--;
+      if (remainingSeconds.value <= 0) {
+        clearInterval(timerInterval);
+        showToast('考试限时已到，系统正在自动为您交卷...', 'warning');
+        executeSubmit();
+      }
+    }, 1000);
+  }
+
+  bindAntiCheating();
+  resetIdleTimer();
+};
+
+// 获取试卷数据（优先读取服务端首包直出预注入数据，实现 0 额外请求秒开！）
 const fetchExamData = async () => {
+  const codeKey = route.params.codeKey;
+  if (typeof window !== 'undefined' && window.__PRELOADED_EXAM__) {
+    const pre = window.__PRELOADED_EXAM__;
+    window.__PRELOADED_EXAM__ = null;
+    if (pre.codeKey === codeKey) {
+      if (pre.success && pre.data?.exam) {
+        applyExamPayload(pre.data.exam);
+        return;
+      } else if (!pre.success) {
+        loadError.value = true;
+        loadErrorMessage.value = pre.message || '试卷暂不可用';
+        return;
+      }
+    }
+  }
+
   loading.value = true;
   loadError.value = false;
   loadErrorMessage.value = '';
 
   try {
-    const res = await axios.get(`/api/qr/redirect/${route.params.codeKey}`);
-    if (res.data?.success && res.data?.data?.exam) {
-      exam.value = res.data.data.exam;
-      requiredFields.value = exam.value.requiredFields || ['name'];
-
-      // 初始化多选题答案数组
-      exam.value.questions.forEach(q => {
-        if (q.type === 'multi_choice') {
-          userAnswers[q.id] = [];
-        }
-      });
-
-      // 自动启动倒计时 (若有限时)
-      if (exam.value.durationMinutes > 0) {
-        remainingSeconds.value = exam.value.durationMinutes * 60;
-        clearInterval(timerInterval);
-        timerInterval = setInterval(() => {
-          remainingSeconds.value--;
-          if (remainingSeconds.value <= 0) {
-            clearInterval(timerInterval);
-            ElMessage.warning('考试限时已到，系统正在自动为您交卷...');
-            executeSubmit();
-          }
-        }, 1000);
-      }
-
-      // 自动启动防切屏作弊监控与无操作检测
-      bindAntiCheating();
-      resetIdleTimer();
+    const response = await fetch(`/api/qr/redirect/${encodeURIComponent(codeKey)}`);
+    const data = await response.json();
+    if (response.ok && data?.success && data?.data?.exam) {
+      applyExamPayload(data.data.exam);
     } else {
-      throw new Error(res.data?.message || '试卷信息异常');
+      throw new Error(data?.message || '试卷信息异常');
     }
   } catch (err) {
     console.error('fetchExamData error:', err);
     loadError.value = true;
-    loadErrorMessage.value = err.response?.data?.message || err.message || '加载试卷失败，请重试';
-    ElMessage.error(loadErrorMessage.value);
+    loadErrorMessage.value = err.message || '加载试卷失败，请重试';
+    showToast(loadErrorMessage.value, 'error');
   } finally {
     loading.value = false;
   }
@@ -456,7 +569,7 @@ const handleVisibilityChange = () => {
     switchCount.value++;
     showCheatingWarning.value = true;
     if (switchCount.value >= maxSwitchCount.value) {
-      ElMessage.error(`频繁切屏超过 ${maxSwitchCount.value} 次上限，系统强制交卷！`);
+      showToast(`频繁切屏超过 ${maxSwitchCount.value} 次上限，系统强制交卷！`, 'error');
       executeSubmit();
     }
   }
@@ -501,7 +614,7 @@ const resetIdleTimer = () => {
   }, idleSeconds * 1000);
 };
 
-// 交卷前校验：校验全部配置的必填个人信息字段，未填则平滑滚动回顶部信息区
+// 交卷前校验
 const handlePreSubmit = async () => {
   const fieldLabels = {
     name: '姓名',
@@ -512,7 +625,7 @@ const handlePreSubmit = async () => {
 
   for (const field of requiredFields.value) {
     if (fieldLabels[field] && !String(userInfoForm[field] || '').trim()) {
-      ElMessage.warning(`请在试卷顶部填写您的【${fieldLabels[field]}】后再交卷！`);
+      showToast(`请在试卷顶部填写您的【${fieldLabels[field]}】后再交卷！`, 'warning');
       nameHighlight.value = true;
       const target = document.getElementById('candidate-info-section');
       if (target) {
@@ -532,39 +645,21 @@ const handlePreSubmit = async () => {
   const unAnswered = totalQuestions - answeredCount.value;
 
   if (unAnswered > 0) {
-    try {
-      await ElMessageBox.confirm(
-        `您还有 ${unAnswered} 道题目尚未作答，确定现在提交试卷吗？`,
-        '交卷确认',
-        {
-          confirmButtonText: '确定交卷',
-          cancelButtonText: '继续作答',
-          type: 'warning'
-        }
-      );
-      executeSubmit();
-    } catch (err) {
-      // 用户取消，继续作答
-    }
+    confirmModal.message = `您还有 ${unAnswered} 道题目尚未作答，确定现在提交试卷吗？`;
+    confirmModal.confirmText = '确定交卷';
+    confirmModal.cancelText = '继续作答';
+    confirmModal.visible = true;
   } else {
-    try {
-      await ElMessageBox.confirm(
-        '所有题目已作答完毕，确定提交试卷吗？交卷后将实时出分。',
-        '交卷确认',
-        {
-          confirmButtonText: '确认提交',
-          cancelButtonText: '再检查一下',
-          type: 'primary'
-        }
-      );
-      executeSubmit();
-    } catch (err) {}
+    confirmModal.message = '所有题目已作答完毕，确定提交试卷吗？交卷后将实时出分。';
+    confirmModal.confirmText = '确认提交';
+    confirmModal.cancelText = '再检查一下';
+    confirmModal.visible = true;
   }
 };
 
 // 执行交卷提交
 const executeSubmit = async () => {
-  if (submitting.value) return;
+  if (submitting.value || !exam.value) return;
   clearInterval(timerInterval);
   clearTimeout(idleTimer);
   clearInterval(idleCountdownInterval);
@@ -581,26 +676,32 @@ const executeSubmit = async () => {
       switchCount: switchCount.value
     };
 
-    const res = await axios.post('/api/submissions', payload);
-    if (res.data?.success) {
-      const resultPayload = res.data.data;
+    const response = await fetch('/api/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const resData = await response.json();
+
+    if (response.ok && resData?.success) {
+      const resultPayload = resData.data;
       const subId = resultPayload?.submissionId;
       try {
         if (subId) {
           sessionStorage.setItem(`exam_result_${subId}`, JSON.stringify(resultPayload));
         }
       } catch (e) {}
-      ElMessage.success('试卷提交成功！正在生成成绩单...');
+      showToast('试卷提交成功！正在生成成绩单...', 'success');
       router.push({
         name: 'ExamResult',
         query: subId ? { id: subId } : { resultData: JSON.stringify(resultPayload) }
       });
     } else {
-      throw new Error(res.data?.message || '提交失败');
+      throw new Error(resData?.message || '提交失败');
     }
   } catch (err) {
     console.error('submit error:', err);
-    ElMessage.error(err.response?.data?.message || err.message || '交卷失败，请重试');
+    showToast(err.message || '交卷失败，请重试', 'error');
   } finally {
     submitting.value = false;
   }
@@ -609,6 +710,7 @@ const executeSubmit = async () => {
 onMounted(fetchExamData);
 
 onUnmounted(() => {
+  clearTimeout(toastTimer);
   clearInterval(timerInterval);
   clearTimeout(idleTimer);
   clearInterval(idleCountdownInterval);
